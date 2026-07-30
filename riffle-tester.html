@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Riffle Click Tester</title>
+<style>
+  :root {
+    --bg: #121417;
+    --surface: #1c1f24;
+    --surface2: #262a31;
+    --accent: #4cd9a3;
+    --accent-dim: #2e7d5e;
+    --text: #f5f6f7;
+    --text-dim: #9ba1a8;
+    --danger: #e5555a;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, Roboto, "Segoe UI", sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .wrap {
+    max-width: 480px;
+    margin: 0 auto;
+    padding: 20px 20px 40px;
+  }
+  h1 {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text-dim);
+    text-align: center;
+    margin: 4px 0 20px;
+    letter-spacing: 0.02em;
+  }
+  .count {
+    text-align: center;
+    font-size: 88px;
+    font-weight: 800;
+    line-height: 1;
+    margin: 4px 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .rate {
+    text-align: center;
+    color: var(--text-dim);
+    font-size: 15px;
+    margin-bottom: 20px;
+  }
+  .meter-label {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--text-dim);
+    margin-bottom: 6px;
+  }
+  .meter-track {
+    position: relative;
+    height: 22px;
+    background: var(--surface2);
+    border-radius: 6px;
+    overflow: hidden;
+    margin-bottom: 22px;
+  }
+  .meter-fill {
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    width: 0%;
+    background: var(--accent);
+    transition: width 40ms linear;
+  }
+  .meter-threshold {
+    position: absolute;
+    top: 0; bottom: 0;
+    width: 2px;
+    background: var(--danger);
+    left: 60%;
+  }
+  .controls {
+    background: var(--surface);
+    border-radius: 14px;
+    padding: 16px 18px;
+    margin-bottom: 16px;
+  }
+  .control-row {
+    margin-bottom: 16px;
+  }
+  .control-row:last-child { margin-bottom: 0; }
+  .control-row label {
+    display: flex;
+    justify-content: space-between;
+    font-size: 13px;
+    color: var(--text-dim);
+    margin-bottom: 6px;
+  }
+  .control-row label span.val {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  input[type=range] {
+    width: 100%;
+    accent-color: var(--accent);
+  }
+  .buttons {
+    display: flex;
+    gap: 10px;
+    margin-bottom: 16px;
+  }
+  button {
+    flex: 1;
+    padding: 14px;
+    border: none;
+    border-radius: 10px;
+    font-size: 16px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  #startStop {
+    background: var(--accent);
+    color: #0a0c0e;
+  }
+  #startStop.active {
+    background: var(--danger);
+    color: #fff;
+  }
+  #resetBtn {
+    background: var(--surface2);
+    color: var(--text);
+  }
+  .status {
+    text-align: center;
+    font-size: 13px;
+    color: var(--text-dim);
+    min-height: 34px;
+    padding: 0 8px;
+  }
+  .status.error { color: var(--danger); }
+  .debug {
+    font-size: 11px;
+    color: var(--text-dim);
+    text-align: center;
+    font-family: monospace;
+    margin-top: 4px;
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>RIFFLE CLICK TESTER — browser mic tool</h1>
+
+  <div class="count" id="count">0</div>
+  <div class="rate" id="rate">0.0 clicks/sec</div>
+
+  <div class="meter-label"><span>mic level</span><span>threshold</span></div>
+  <div class="meter-track">
+    <div class="meter-fill" id="meterFill"></div>
+    <div class="meter-threshold" id="meterThreshold"></div>
+  </div>
+
+  <div class="buttons">
+    <button id="startStop">Start</button>
+    <button id="resetBtn">Reset</button>
+  </div>
+  <div class="status" id="status">Tap Start and allow microphone access.</div>
+  <div class="debug" id="debug"></div>
+
+  <div class="controls">
+    <div class="control-row">
+      <label>Sensitivity <span class="val" id="sensVal">65</span></label>
+      <input type="range" id="sensitivity" min="0" max="100" value="65" />
+    </div>
+    <div class="control-row">
+      <label>Filter center frequency <span class="val" id="freqVal">3500 Hz</span></label>
+      <input type="range" id="freq" min="500" max="10000" step="50" value="3500" />
+    </div>
+    <div class="control-row">
+      <label>Filter Q (bandwidth) <span class="val" id="qVal">0.7</span></label>
+      <input type="range" id="q" min="0.2" max="8" step="0.1" value="0.7" />
+    </div>
+  </div>
+
+  <div class="status" style="font-size:12px; opacity:0.7;">
+    Same detection logic as the Android app. Tune sensitivity/frequency/Q here in real time,
+    then port the numbers that work back into the app's <code>CENTER_FREQ_HZ</code>, <code>Q_FACTOR</code>,
+    and default sensitivity.
+  </div>
+</div>
+
+<script>
+let audioCtx, source, filterNode, processor, stream;
+let running = false;
+
+// Detector state (mirrors ClickDetector.kt)
+let fastEnv = 0, noiseFloor = 1e-4;
+let samplesSinceLastClick = Number.MAX_SAFE_INTEGER;
+let totalClicks = 0;
+let clickTimestamps = [];
+const fastAttack = 0.6, fastRelease = 0.05, floorRise = 0.001, floorFall = 0.02;
+const refractoryMs = 18;
+let sampleRate = 44100;
+let refractorySamples = Math.floor(refractoryMs / 1000 * sampleRate);
+
+const countEl = document.getElementById('count');
+const rateEl = document.getElementById('rate');
+const meterFill = document.getElementById('meterFill');
+const statusEl = document.getElementById('status');
+const debugEl = document.getElementById('debug');
+const startStopBtn = document.getElementById('startStop');
+const resetBtn = document.getElementById('resetBtn');
+const sensSlider = document.getElementById('sensitivity');
+const freqSlider = document.getElementById('freq');
+const qSlider = document.getElementById('q');
+const sensVal = document.getElementById('sensVal');
+const freqVal = document.getElementById('freqVal');
+const qVal = document.getElementById('qVal');
+
+sensSlider.addEventListener('input', () => sensVal.textContent = sensSlider.value);
+freqSlider.addEventListener('input', () => {
+  freqVal.textContent = freqSlider.value + ' Hz';
+  if (filterNode) filterNode.frequency.value = parseFloat(freqSlider.value);
+});
+qSlider.addEventListener('input', () => {
+  qVal.textContent = qSlider.value;
+  if (filterNode) filterNode.Q.value = parseFloat(qSlider.value);
+});
+
+function getSensitivity() { return parseFloat(sensSlider.value) / 100; }
+
+function processSample(rectified) {
+  fastEnv = rectified > fastEnv
+    ? fastAttack * rectified + (1 - fastAttack) * fastEnv
+    : fastRelease * rectified + (1 - fastRelease) * fastEnv;
+
+  const sensitivity = getSensitivity();
+  const margin = 1.15 + (1.0 - sensitivity) * 2.5;
+  const threshold = noiseFloor * margin;
+
+  samplesSinceLastClick++;
+  let clicked = false;
+  if (fastEnv > threshold && samplesSinceLastClick > refractorySamples) {
+    clicked = true;
+    samplesSinceLastClick = 0;
+  }
+
+  if (!clicked && samplesSinceLastClick > refractorySamples) {
+    noiseFloor = rectified > noiseFloor
+      ? floorRise * rectified + (1 - floorRise) * noiseFloor
+      : floorFall * rectified + (1 - floorFall) * noiseFloor;
+    if (noiseFloor < 1e-5) noiseFloor = 1e-5;
+  }
+
+  return { clicked, level: fastEnv, threshold };
+}
+
+let lastUiUpdate = 0;
+function onAudioProcess(e) {
+  const input = e.inputBuffer.getChannelData(0);
+  let lastLevel = 0, lastThreshold = 0;
+
+  for (let i = 0; i < input.length; i++) {
+    const rectified = Math.abs(input[i]);
+    const result = processSample(rectified);
+    lastLevel = result.level;
+    lastThreshold = result.threshold;
+
+    if (result.clicked) {
+      totalClicks++;
+      const now = performance.now();
+      clickTimestamps.push(now);
+      clickTimestamps = clickTimestamps.filter(t => now - t <= 3000);
+      const rate = clickTimestamps.length / 3.0;
+      countEl.textContent = totalClicks;
+      rateEl.textContent = rate.toFixed(1) + ' clicks/sec';
+    }
+  }
+
+  const now = performance.now();
+  if (now - lastUiUpdate > 50) {
+    lastUiUpdate = now;
+    const scale = lastThreshold > 0 ? (60 / lastThreshold) : 1;
+    const percent = Math.max(0, Math.min(100, lastLevel * scale));
+    meterFill.style.width = percent.toFixed(1) + '%';
+    debugEl.textContent = `level=${lastLevel.toExponential(2)} threshold=${lastThreshold.toExponential(2)} floor=${noiseFloor.toExponential(2)}`;
+  }
+}
+
+async function start() {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: {
+        echoCancellation: false,
+        noiseSuppression: false,
+        autoGainControl: false
+      }
+    });
+  } catch (err) {
+    statusEl.textContent = 'Mic access denied or unavailable: ' + err.message;
+    statusEl.classList.add('error');
+    return;
+  }
+
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  sampleRate = audioCtx.sampleRate;
+  refractorySamples = Math.floor(refractoryMs / 1000 * sampleRate);
+
+  source = audioCtx.createMediaStreamSource(stream);
+  filterNode = audioCtx.createBiquadFilter();
+  filterNode.type = 'bandpass';
+  filterNode.frequency.value = parseFloat(freqSlider.value);
+  filterNode.Q.value = parseFloat(qSlider.value);
+
+  const bufferSize = 2048;
+  processor = audioCtx.createScriptProcessor(bufferSize, 1, 1);
+  processor.onaudioprocess = onAudioProcess;
+
+  const silentGain = audioCtx.createGain();
+  silentGain.gain.value = 0;
+
+  source.connect(filterNode);
+  filterNode.connect(processor);
+  processor.connect(silentGain);
+  silentGain.connect(audioCtx.destination);
+
+  fastEnv = 0;
+  noiseFloor = 1e-4;
+  samplesSinceLastClick = Number.MAX_SAFE_INTEGER;
+
+  running = true;
+  startStopBtn.textContent = 'Stop';
+  startStopBtn.classList.add('active');
+  statusEl.textContent = `Listening at ${sampleRate} Hz — riffle or clap near the mic`;
+  statusEl.classList.remove('error');
+}
+
+function stop() {
+  running = false;
+  if (processor) { processor.disconnect(); processor.onaudioprocess = null; }
+  if (filterNode) filterNode.disconnect();
+  if (source) source.disconnect();
+  if (stream) stream.getTracks().forEach(t => t.stop());
+  if (audioCtx) audioCtx.close();
+  startStopBtn.textContent = 'Start';
+  startStopBtn.classList.remove('active');
+  statusEl.textContent = 'Stopped. Tap Start to test again.';
+  meterFill.style.width = '0%';
+}
+
+startStopBtn.addEventListener('click', () => {
+  if (running) stop(); else start();
+});
+
+resetBtn.addEventListener('click', () => {
+  totalClicks = 0;
+  clickTimestamps = [];
+  countEl.textContent = '0';
+  rateEl.textContent = '0.0 clicks/sec';
+});
+</script>
+</body>
+</html>
